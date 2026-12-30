@@ -2,7 +2,7 @@
 
 A three-tier AWS platform for a containerised web app: public load balancer, private Fargate tasks and an isolated PostgreSQL database. A small notes API is included to exercise it.
 
-> **Status:** formatting, validation and mocked-provider tests pass. It has not been deployed to a live account yet.
+> **Status:** deployed to AWS in eu-central-1 on 30 December 2026, tested, then destroyed to stop the cost. See [Live deployment](#live-deployment).
 
 ## Architecture
 
@@ -33,6 +33,36 @@ flowchart LR
 | State in S3 with a lock file | No DynamoDB table needed | Needs Terraform 1.10 or later |
 
 Security groups form a chain: internet to load balancer, load balancer to tasks, tasks to database. The database subnets have no route to the internet.
+
+## Live deployment
+
+`terraform apply` created 53 resources in under 10 minutes, most of it waiting for the database.
+
+| Check | Result |
+|---|---|
+| `GET /healthz` | 200 through the load balancer |
+| `GET /notes` | 200, read from PostgreSQL with the password from Secrets Manager |
+| `GET /notes?q=<script>alert(1)</script>` | 403, blocked by WAF |
+
+**Two tasks running on Fargate**
+
+![Two running ECS tasks](docs/screenshots/ecs-tasks.png)
+
+**Both healthy behind the load balancer**
+
+![Two healthy targets](docs/screenshots/healthy-targets.png)
+
+**WAF blocking requests with the common rule set**
+
+![WAF summary with blocked requests](docs/screenshots/waf-blocked.png)
+
+**Network: public, private and database subnets in two zones**
+
+![VPC resource map](docs/screenshots/vpc-resource-map.png)
+
+**Alarms, including the two created by autoscaling**
+
+![CloudWatch alarms](docs/screenshots/alarms.png)
 
 ## Cost
 

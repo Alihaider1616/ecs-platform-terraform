@@ -33,4 +33,9 @@ jobs:
       - run: pip install -r app/requirements.txt
       - run: python -m unittest -v
         working-directory: app
-      - run: docker build app
+      - run: docker build -t app-test app
+      - name: Start the image and check it answers
+        run: |
+          docker run -d --name app-test -p 8080:8080 app-test
+          curl --fail --silent --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz
+          docker logs app-test

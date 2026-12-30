@@ -1,0 +1,6 @@
+# Copy to backend.hcl and use the bucket name printed by bootstrap/.
+bucket       = "REPLACE-ME"
+key          = "ecs-platform/dev.tfstate"
+region       = "eu-central-1"
+encrypt      = true
+use_lockfile = true

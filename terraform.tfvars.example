@@ -1,0 +1,5 @@
+container_image = "REPLACE-ME.dkr.ecr.eu-central-1.amazonaws.com/notes:v1"
+alert_email     = "you@example.com"
+
+# Demo only: lets terraform destroy remove the database.
+protect_data = false

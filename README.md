@@ -100,6 +100,45 @@ You need Terraform 1.10+, Docker and AWS credentials.
 
 5. Open the `url` output with `/healthz` or `/notes` on the end.
 
+## Deploy from GitHub Actions
+
+The workflows sign in to AWS with OpenID Connect (OIDC): GitHub issues a short-lived signed token for each job, and AWS swaps it for temporary credentials. No AWS access key is stored in GitHub.
+
+```mermaid
+flowchart LR
+  pr[Pull request] -->|plan role| planonly[terraform plan<br/>read-only]
+  run[Run deploy on main] -->|release role| build[Build image<br/>save plan in S3]
+  build --> gate{Approval}
+  gate -->|deploy role| apply[Apply that plan<br/>check the new version]
+```
+
+| Role | Who can use it | What it can do |
+|---|---|---|
+| `notes-github-plan` | Pull requests from this repository, not forks | Read settings and Terraform state |
+| `notes-github-release` | Workflows on `main` | The same, plus push the image and save a plan |
+| `notes-github-deploy` | Approved jobs in the `dev` environment, on `main` | Change the platform |
+
+- **The approved plan is the one applied.** It waits in the private state bucket, because artifacts of a public repository are public. Terraform refuses it if the state has changed since.
+- **The deploy role cannot raise its own access.** It can only create roles named `notes-dev-*` that carry a permissions boundary, and it cannot touch the pipeline's own roles.
+- **The image tag is the Git hash of `app/`.** A change to Terraform alone does not rebuild or restart the app.
+- **Actions are pinned to commit hashes**, so a moved tag cannot bring in new code.
+
+### Set up the pipeline
+
+Do steps 1 and 2 before opening a pull request, or its plan has no role to use.
+
+1. Create the roles, after `bootstrap/`. Copy `pipeline/terraform.tfvars.example` to `pipeline/terraform.tfvars` and fill it in first:
+
+   ```
+   terraform -chdir=pipeline init -backend-config="bucket=STATE_BUCKET" -backend-config="key=ecs-platform/pipeline.tfstate" -backend-config="region=eu-central-1" -backend-config="use_lockfile=true"
+   terraform -chdir=pipeline apply
+   ```
+
+2. In GitHub, add a repository secret `AWS_ACCOUNT_ID`. It is not a credential; as a secret, GitHub hides it in the public logs.
+3. Create an environment called `dev`. Add yourself as a required reviewer and allow deployments from `main` only.
+4. Protect `main` so that changes need a pull request and a passing `check`.
+5. Run the **deploy** workflow from the Actions tab and choose `apply`. Choose `destroy` in the same place to remove everything.
+
 ## Tear down
 
 Run `terraform destroy`. With `protect_data = true`, the database refuses deletion on purpose. The bootstrap bucket and image repository must be emptied before they can be destroyed.
@@ -109,9 +148,11 @@ Run `terraform destroy`. With `protect_data = true`, the database refuses deleti
 ```
 terraform init -backend=false
 terraform test
+terraform -chdir=pipeline init -backend=false
+terraform -chdir=pipeline test
 ```
 
-The tests plan against a mocked AWS provider, so they need no account and cost nothing.
+The tests plan against a mocked AWS provider, so they need no account and cost nothing. The pipeline tests check which GitHub jobs each role trusts.
 
 ## Known limits
 
@@ -120,3 +161,5 @@ The tests plan against a mocked AWS provider, so they need no account and cost n
 - The app connects as the database's master user. A production app should have its own limited user.
 - The app opens a new database connection per request. A busier app needs a pool.
 - Load balancer access logs and VPC flow logs are not enabled.
+- The deploy role has full use of the services it manages, such as EC2 and RDS, in one region. In production, give each environment its own AWS account.
+- The image is rebuilt only when `app/` changes, so updates to the Python base image need a change there.

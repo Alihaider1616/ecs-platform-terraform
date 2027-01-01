@@ -36,6 +36,8 @@ module "service" {
   min_tasks          = var.min_tasks
   max_tasks          = var.max_tasks
   database           = module.database.connection
+
+  permissions_boundary_arn = var.permissions_boundary_arn
 }
 
 module "monitoring" {

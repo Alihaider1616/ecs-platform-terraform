@@ -7,6 +7,7 @@ variable "container_image" { type = string }
 variable "certificate_arn" { type = string }
 variable "min_tasks" { type = number }
 variable "max_tasks" { type = number }
+variable "permissions_boundary_arn" { type = string }
 
 variable "database" {
   type = object({

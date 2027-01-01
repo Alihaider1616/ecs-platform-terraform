@@ -1,0 +1,100 @@
+# Started by hand: plan on main, wait for approval, then apply exactly that plan.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do with the dev environment
+        type: choice
+        options: [apply, destroy]
+        default: apply
+
+permissions:
+  contents: read
+  id-token: write # lets the jobs ask GitHub for their OIDC token
+
+# One deployment at a time.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  TF_VAR_protect_data: "false" # demo environment: destroy must be able to remove the database
+  TF_VAR_permissions_boundary_arn: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:policy/notes-app-boundary
+  PLAN: s3://notes-tfstate-${{ secrets.AWS_ACCOUNT_ID }}/plans/${{ github.run_id }}.tfplan
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.14.9"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/notes-github-release
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Name the image after the contents of app/
+        run: |
+          tag=$(git rev-parse --short=12 HEAD:app)
+          registry="${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.$AWS_REGION.amazonaws.com"
+          {
+            echo "IMAGE_TAG=$tag"
+            echo "REGISTRY=$registry"
+            echo "TF_VAR_container_image=$registry/notes:$tag"
+          } >> "$GITHUB_ENV"
+      - name: Build and push the image, unless this version is already there
+        if: inputs.action == 'apply'
+        run: |
+          if aws ecr describe-images --repository-name notes --image-ids "imageTag=$IMAGE_TAG" > /dev/null 2>&1; then
+            echo "Image $IMAGE_TAG is already in ECR."
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          docker build --platform linux/amd64 -t "$TF_VAR_container_image" app
+          docker push "$TF_VAR_container_image"
+      - run: terraform init -input=false -backend-config=backend.hcl.example -backend-config="bucket=notes-tfstate-${{ secrets.AWS_ACCOUNT_ID }}"
+      - run: terraform plan -input=false -lock=false -out=tfplan ${{ inputs.action == 'destroy' && '-destroy' || '' }}
+      - name: Put the totals on the summary page
+        run: terraform show -no-color tfplan | grep -E '^(Plan:|No changes)' >> "$GITHUB_STEP_SUMMARY"
+      # A plan file can hold sensitive values, and artifacts of a public repository are public.
+      - name: Save the plan in the private state bucket
+        run: aws s3 cp --only-show-errors tfplan "$PLAN"
+
+  apply:
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: dev # waits here for approval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.14.9"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/notes-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+      - run: terraform init -input=false -backend-config=backend.hcl.example -backend-config="bucket=notes-tfstate-${{ secrets.AWS_ACCOUNT_ID }}"
+      - run: aws s3 cp --only-show-errors "$PLAN" tfplan
+      # Terraform refuses the plan if the state has changed since it was made.
+      - run: terraform apply -input=false tfplan
+      - name: Check that the new version is running and answers
+        if: inputs.action == 'apply'
+        run: |
+          cluster=$(terraform output -raw cluster_name)
+          aws ecs wait services-stable --cluster "$cluster" --services app
+          # After a rollback the service is stable too, but on the old image.
+          task=$(aws ecs describe-services --cluster "$cluster" --services app --query 'services[0].taskDefinition' --output text)
+          running=$(aws ecs describe-task-definition --task-definition "$task" --query 'taskDefinition.containerDefinitions[0].image' --output text)
+          wanted="notes:$(git rev-parse --short=12 HEAD:app)"
+          if [ "${running##*/}" != "$wanted" ]; then
+            echo "::error::Running ${running##*/}, expected $wanted. ECS rolled the release back."
+            exit 1
+          fi
+          curl --fail --silent --show-error --retry 10 --retry-delay 5 --retry-all-errors "$(terraform output -raw url)/healthz"

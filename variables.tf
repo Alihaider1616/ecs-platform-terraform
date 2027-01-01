@@ -95,3 +95,9 @@ variable "alert_email" {
   type        = string
   default     = null
 }
+
+variable "permissions_boundary_arn" {
+  description = "Upper limit for the app's IAM roles. Required when GitHub Actions deploys, see pipeline/."
+  type        = string
+  default     = null
+}

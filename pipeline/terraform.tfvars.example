@@ -1,0 +1,5 @@
+# Print your own value with:
+#   gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+github_subject = "repo:OWNER@OWNER_ID/REPO@REPO_ID"
+
+# create_oidc_provider = false

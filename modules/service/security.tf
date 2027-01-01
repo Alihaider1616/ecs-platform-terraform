@@ -78,8 +78,9 @@ locals {
 
 # Used by ECS itself to pull the image and write logs.
 resource "aws_iam_role" "execution" {
-  name               = "${var.prefix}-execution"
-  assume_role_policy = local.assume_ecs_tasks
+  name                 = "${var.prefix}-execution"
+  assume_role_policy   = local.assume_ecs_tasks
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy_attachment" "execution" {
@@ -89,8 +90,9 @@ resource "aws_iam_role_policy_attachment" "execution" {
 
 # Used by the app code. It may read one secret and nothing else.
 resource "aws_iam_role" "task" {
-  name               = "${var.prefix}-task"
-  assume_role_policy = local.assume_ecs_tasks
+  name                 = "${var.prefix}-task"
+  assume_role_policy   = local.assume_ecs_tasks
+  permissions_boundary = var.permissions_boundary_arn
 }
 
 resource "aws_iam_role_policy" "read_db_secret" {

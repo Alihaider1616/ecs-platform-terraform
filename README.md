@@ -2,7 +2,7 @@
 
 A three-tier AWS platform for a containerised web app: public load balancer, private Fargate tasks and an isolated PostgreSQL database. A small notes API is included to exercise it.
 
-> **Status:** deployed to AWS in eu-central-1 on 30 December 2026, tested, then destroyed to stop the cost. See [Live deployment](#live-deployment).
+> **Status:** deployed to AWS in eu-central-1 twice: by hand on 30 December 2026, then through GitHub Actions on 1 January 2027. Destroyed after each test to stop the cost. See [Live deployment](#live-deployment) and [Pipeline results](#pipeline-results).
 
 ## Architecture
 
@@ -36,7 +36,7 @@ Security groups form a chain: internet to load balancer, load balancer to tasks,
 
 ## Live deployment
 
-`terraform apply` created 53 resources in under 10 minutes, most of it waiting for the database.
+On 30 December 2026, `terraform apply` created 53 resources in under 10 minutes, most of it waiting for the database.
 
 | Check | Result |
 |---|---|
@@ -122,6 +122,15 @@ flowchart LR
 - **The deploy role cannot raise its own access.** It can only create roles named `notes-dev-*` that carry a permissions boundary, and it cannot touch the pipeline's own roles.
 - **The image tag is the Git hash of `app/`.** A change to Terraform alone does not rebuild or restart the app.
 - **Actions are pinned to commit hashes**, so a moved tag cannot bring in new code.
+
+### Pipeline results
+
+| Run | Result |
+|---|---|
+| [Deploy, 1 January 2027](https://github.com/Alihaider1616/ecs-platform-terraform/actions/runs/53138379271) | 52 resources created after approval, then the new version checked through the load balancer |
+| [Destroy, 2 January 2027](https://github.com/Alihaider1616/ecs-platform-terraform/actions/runs/53289186984) | All 52 resources removed after approval |
+
+![Deploy run with the plan and apply jobs completed](docs/screenshots/pipeline-deploy.png)
 
 ### Set up the pipeline
 
